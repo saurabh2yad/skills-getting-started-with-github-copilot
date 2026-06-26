@@ -5,11 +5,14 @@ A super simple FastAPI application that allows students to view and sign up
 for extracurricular activities at Mergington High School.
 """
 
-from fastapi import FastAPI, HTTPException
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import RedirectResponse
+import json
 import os
 from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+import uvicorn
 
 app = FastAPI(title="Mergington High School API",
               description="API for viewing and signing up for extracurricular activities")
@@ -19,8 +22,9 @@ current_dir = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=os.path.join(Path(__file__).parent,
           "static")), name="static")
 
-# In-memory activity database
-activities = {
+ACTIVITIES_FILE = Path(__file__).parent / "activities.json"
+
+DEFAULT_ACTIVITIES = {
     "Chess Club": {
         "description": "Learn strategies and compete in chess tournaments",
         "schedule": "Fridays, 3:30 PM - 5:00 PM",
@@ -78,14 +82,55 @@ activities = {
 }
 
 
+def load_activities():
+    if ACTIVITIES_FILE.exists():
+        with ACTIVITIES_FILE.open("r", encoding="utf-8") as file:
+            return json.load(file)
+
+    save_activities(DEFAULT_ACTIVITIES)
+    return json.loads(json.dumps(DEFAULT_ACTIVITIES))
+
+
+def save_activities(data):
+    with ACTIVITIES_FILE.open("w", encoding="utf-8") as file:
+        json.dump(data, file, indent=2)
+
+
+activities = load_activities()
+
+
 @app.get("/")
 def root():
     return RedirectResponse(url="/static/index.html")
 
 
+def main():
+    uvicorn.run(app, host="0.0.0.0", port=8000, reload=False)
+
+
+if __name__ == "__main__":
+    main()
+
+
 @app.get("/activities")
 def get_activities():
-    return activities
+    return JSONResponse(content=activities, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/activities/{activity_name}/unregister")
+def unregister_from_activity(activity_name: str, email: str):
+    """Unregister a student from an activity"""
+    if activity_name not in activities:
+        raise HTTPException(status_code=404, detail="Activity not found")
+
+    activity = activities[activity_name]
+
+    if email not in activity["participants"]:
+        raise HTTPException(status_code=404, detail="Student is not signed up for this activity")
+
+    activity["participants"].remove(email)
+    save_activities(activities)
+    return {"message": f"Unregistered {email} from {activity_name}"}
 
 
 @app.post("/activities/{activity_name}/signup")
@@ -108,5 +153,6 @@ def signup_for_activity(activity_name: str, email: str):
 
     # Add student to the activity
     activity["participants"].append(email)
+    save_activities(activities)
     return {"message": f"Signed up {email} for {activity_name}"}
 
